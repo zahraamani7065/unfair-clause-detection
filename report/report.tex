@@ -1,0 +1,159 @@
+% Report draft for NLP Assignment 1 (unfair clause detection).
+% Copy the sections into the NLP course report template; figures are in this folder.
+\documentclass[10pt,twocolumn,a4paper]{article}
+\usepackage[margin=1.6cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\usepackage[font=small]{caption}
+\setlength{\columnsep}{0.6cm}
+
+\title{Assignment 1: Unfair Clause Detection in Terms of Service}
+\author{Name Surname (student ID) \\ \small Natural Language Processing, University of Bologna}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We address the multi-label detection of five categories of potentially unfair clauses (arbitration, unilateral change,
+content removal, limitation of liability, unilateral termination) in online Terms of Service. We compare two BiLSTM
+classifiers on GloVe embeddings with a fine-tuned LEGAL-BERT. With a positive class weight against the strong imbalance, the
+best BiLSTM reaches a test macro F1 of $0.508 \pm 0.013$ and LEGAL-BERT $0.722$. The error analysis shows that the gap is
+mainly due to false positives, that the remaining errors concentrate on clauses whose topic matches a category without being
+unfair, on the CR/TER pair, and on clauses that depend on their context.
+\end{abstract}
+
+\section{Introduction}
+Consumer contracts are long and rarely read, and some clauses give the provider rights that a consumer-protection authority
+would consider abusive. Following the CLAUDETTE line of work, we classify each clause independently into five binary
+categories: \textit{A} (arbitration), \textit{CH} (unilateral change), \textit{CR} (content removal), \textit{LTD}
+(limitation of liability) and \textit{TER} (unilateral termination). A clause can carry none, one or several of them, so the
+task is multi-label with five sigmoid outputs. Accuracy is not informative (92.3\% of the clauses have no label), so all
+models are compared with the macro F1 over the five categories.
+
+\section{System description}
+\textbf{Pre-processing.} The clauses are already lower-cased and tokenized in Penn Treebank style. We restore bracket tokens
+(\texttt{-lrb-} $\rightarrow$ \texttt{(}), normalize quote tokens, remove clause numbering and bullets (including
+\texttt{( a )}, \texttt{( ii )}), and normalize whitespace. Contractions are expanded into full words (\textit{do n't}
+$\rightarrow$ \textit{do not}, \textit{we 'll} $\rightarrow$ \textit{we will}) and the possessive \textit{'s} is removed:
+re-attached forms such as \textit{don't} or \textit{company's} are not in GloVe, while the expanded negations and modals
+are. Finally, we POS-tag the existing tokens and lemmatize only nouns, verbs, adjectives and adverbs. Function words are left
+untouched, which avoids WordNet errors such as \textit{us}$\rightarrow$\textit{u} or \textit{its}$\rightarrow$\textit{it}, and
+a small list of words is protected (negations, modal verbs, pronouns, and \textit{terms}, \textit{damages}, \textit{media},
+whose lemma changes the legal meaning). No stopword is removed.
+
+\textbf{Encoding.} We use 100-dimensional GloVe vectors (Wikipedia+Gigaword). The vocabulary contains all 7,999 training
+words; the 1,288 words not in GloVe (16.1\%) receive a random vector, and validation/test words outside the vocabulary are
+mapped to a static \texttt{<UNK>} vector (2.3\% and 2.2\% of the tokens). Sequences are padded to 133 tokens (99th length
+percentile, 1\% of the clauses truncated).
+
+\textbf{Models.} The \textit{Baseline} is a trainable embedding layer initialized with GloVe, one bidirectional LSTM (64 units
+per direction) and a dense layer with five outputs on the concatenated final hidden states. The \textit{Stacked} model adds
+a second BiLSTM layer. Padded batches are packed (\texttt{pack\_padded\_sequence}), so the final states correspond to the last
+real token of each clause. \textit{LEGAL-BERT} (\texttt{nlpaueb/legal-bert-base-uncased}) is fine-tuned with a five-output
+multi-label classification head on the same cleaned clauses.
+
+\section{Experimental setup and results}
+We use the provided document-based splits (15,837 / 2,548 / 2,032 clauses for train / validation / test). Against the
+imbalance (positive rates from 0.47\% for A to 3.2\% for LTD) every model is trained with \texttt{BCEWithLogitsLoss} and a
+per-category positive weight equal to the negative/positive ratio of the training set (from 30 for LTD to 210 for A). The
+BiLSTMs are trained with Adam (learning rate $10^{-3}$, batch size 32) for 10 epochs with three seeds (42, 123, 2026),
+keeping for each seed the epoch with the best validation macro F1. LEGAL-BERT is trained with the HuggingFace
+\texttt{Trainer} (learning rate $2\cdot10^{-5}$, batch size 8, weight decay 0.01, 3 epochs) with the same weighted loss, and
+the epoch with the best validation macro F1 is kept (epoch 3). All predictions use a threshold of 0.5.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llccc}
+\toprule
+Model & Split & Macro P & Macro R & Macro F1 \\
+\midrule
+Baseline & val  & .328\scriptsize{$\pm$.032} & .706\scriptsize{$\pm$.012} & .443\scriptsize{$\pm$.029} \\
+         & test & .377\scriptsize{$\pm$.015} & .828\scriptsize{$\pm$.018} & .508\scriptsize{$\pm$.013} \\
+Stacked  & val  & .305\scriptsize{$\pm$.025} & .733\scriptsize{$\pm$.018} & .420\scriptsize{$\pm$.024} \\
+         & test & .348\scriptsize{$\pm$.016} & .852\scriptsize{$\pm$.016} & .472\scriptsize{$\pm$.011} \\
+LEGAL-BERT & val  & .618 & .680 & .645 \\
+           & test & .683 & .775 & \textbf{.722} \\
+\bottomrule
+\end{tabular}
+\caption{Macro scores (BiLSTMs: mean $\pm$ std over three seeds).}
+\label{tab:macro}
+\end{table}
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccc}
+\toprule
+Model & A & CH & CR & LTD & TER \\
+\midrule
+Test positives & 11 & 33 & 19 & 47 & 43 \\
+\midrule
+Baseline   & .373 & .646 & .373 & .539 & .607 \\
+Stacked    & .260 & .634 & .346 & .514 & .608 \\
+LEGAL-BERT & .762 & .857 & .605 & .632 & .756 \\
+\bottomrule
+\end{tabular}
+\caption{Per-category test F1 (BiLSTMs: mean over seeds).}
+\label{tab:category}
+\end{table}
+
+Table~\ref{tab:macro} reports the macro scores. On validation the Baseline is better than the Stacked model
+($0.443$ vs $0.420$), so it is selected as the best recurrent model; the extra layer increases recall but lowers precision.
+LEGAL-BERT outperforms both BiLSTMs by about 0.2 macro F1 on validation and test. All models have a much higher recall
+than precision, an effect of the positive class weight. Test scores are higher than validation scores for every model,
+which reflects the small size of the splits (Table~\ref{tab:category}: 11 test clauses for A).
+
+Figure~\ref{fig:curves} shows the learning curves. For the BiLSTMs the training loss decreases steadily, while the
+validation loss is lowest at epoch 2 and then grows: the models become over-confident on the weighted loss, but the
+validation macro F1 keeps improving until epochs 8--10, so model selection on F1 is necessary and longer training could
+still help. LEGAL-BERT reaches its best validation macro F1 at the last epoch ($0.593 \rightarrow 0.624 \rightarrow 0.645$),
+while its validation loss also increases at epoch 3.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.64\textwidth]{fig_bilstm_learning_curves.png}\hfill
+\includegraphics[width=0.35\textwidth]{fig_legalbert_learning_curves.png}
+\caption{Learning curves. Left: BiLSTMs (mean $\pm$ std over three seeds). Right: LEGAL-BERT (training loss every 100
+steps, validation loss and macro F1 per epoch).}
+\label{fig:curves}
+\end{figure*}
+
+\section{Discussion}
+We analysed the test predictions of LEGAL-BERT and of the best BiLSTM run (Baseline, seed 42, test macro F1 0.519).
+
+\textbf{Precision is the main difference.} The two models miss a similar number of gold labels (32 vs 27 false negatives),
+but the BiLSTM produces 189 false positives against 64. On the clauses where either the gold standard or a model has a
+label, LEGAL-BERT alone is correct on 116 clauses, the BiLSTM alone on 22. The BiLSTM reacts to keywords: a clause refusing
+to \textit{remove} material that constitutes fair use is predicted as TER.
+
+\textbf{Imbalance and calibration.} Most false positives are on fair clauses (47 of 64 for LEGAL-BERT, 129 of 189 for the
+BiLSTM). Tuning a threshold per category on the validation set selects high thresholds (up to 0.95) and raises the test macro
+F1 of the BiLSTM from 0.519 to 0.567 and of LEGAL-BERT from 0.722 to 0.728. A is the least stable category (LEGAL-BERT F1 0.45
+on validation, 0.76 on test).
+
+\textbf{Topic is not the label.} LTD has the most LEGAL-BERT false positives (31, 28 of them on fair clauses): mostly
+disclaimers of liability for user or third-party content, which share the wording of unfair LTD clauses. Conversely, LTD
+clauses without liability words (e.g.\ a one-year limit to bring a claim) are missed.
+
+\textbf{Related categories, multi-label clauses and context.} The BiLSTM adds CR to 24 TER clauses and TER to 12 CR clauses
+(LEGAL-BERT: 5 and 2), consistently with the CR--TER co-occurrence in training. Exact match falls from 0.76 (LEGAL-BERT) and 0.57
+(BiLSTM) on single-label clauses to 0.17 on the 12 multi-label ones for both models, and several errors are list items or fragments whose meaning is
+given by the preceding clause. OOV words are not a main cause of errors: only 2.2\% of the test tokens are unknown, and clauses
+with \texttt{<UNK>} tokens are only marginally harder overall and not harder among the labelled clauses, for both models. Finally, 89 test clauses (4.4\%) appear verbatim in the training set and 3 of them
+carry different labels, a sign of annotation noise.
+
+\section{Conclusion}
+A pre-trained legal transformer is clearly superior to GloVe-based BiLSTMs on this task (0.722 vs 0.508 test macro F1),
+mainly because it produces far fewer false positives, and a deeper BiLSTM does not help. Both models remain biased towards
+recall by the class weighting. Promising directions are threshold calibration on validation data, a softer class weight,
+feeding the neighbouring clauses as context, and modelling the dependency between CR and TER.
+
+% Optional: if AI assistance was authorized for this report, state it here, e.g.
+% "AI tools were used, with the instructor's permission, to support the error analysis and the writing of this report."
+
+\end{document}
